@@ -337,3 +337,7 @@ Contributions are welcome! If you have an idea or want to tackle one of the poin
 ## Support
 
 If BaoTx saves you time, you can buy me a coffee on [Ko-fi](https://ko-fi.com/nxckdx). Thank you!
+
+## License
+
+MIT, see [LICENSE](LICENSE).
