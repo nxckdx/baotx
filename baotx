@@ -117,6 +117,35 @@ _check_deps() {
     mkdir -p "$DATA_DIR"
 }
 
+# Per-cluster lock, so parallel "baotx exec" calls (pipes, "&", xargs -P) do
+# not all log in at once when the token has expired: the first one logs in,
+# the others wait and then reuse the new token. mkdir is atomic and portable
+# (flock is not available on macOS).
+_LOCK_DIR=""
+_acquire_lock() {
+    local cluster="$1" waited=0 pid
+    local dir="$DATA_DIR/locks/$cluster.lock"
+    mkdir -p "$DATA_DIR/locks"
+    until mkdir "$dir" 2>/dev/null; do
+        pid=$(cat "$dir/pid" 2>/dev/null || true)
+        if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+            # Holder is gone (killed during login): take over the stale lock.
+            rm -rf "$dir"
+            continue
+        fi
+        # A login can take a while (OIDC in the browser), wait up to 5 minutes.
+        (( waited++ >= 1500 )) && _error "Timed out waiting for another baotx login for \"$cluster\" (lock: $dir)."
+        sleep 0.2
+    done
+    echo "$$" > "$dir/pid"
+    _LOCK_DIR="$dir"
+    trap '_release_lock' EXIT
+}
+_release_lock() {
+    [[ -n "$_LOCK_DIR" ]] && rm -rf "$_LOCK_DIR"
+    _LOCK_DIR=""
+}
+
 _get_storage_backend() {
     local backend
     backend=$(_get_config '.token_storage // "keyring"')
@@ -1095,6 +1124,9 @@ cmd_exec() {
     addr=$(_get_config ".clusters.\"$cluster\".address")
     if [[ "$addr" == "null" ]]; then _error "Cluster \"$cluster\" not found."; fi
 
+    # Read and check the token under the lock: if a parallel exec is logging
+    # in right now, wait for it and pick up its new token instead.
+    _acquire_lock "$cluster"
     token=$(_retrieve_token "$cluster")
     ns=$(_get_config ".clusters.\"$cluster\".namespace")
     custom_env=$(_get_config ".clusters.\"$cluster\".env" "-o=json")
@@ -1158,6 +1190,9 @@ cmd_exec() {
         export BAO_TOKEN="$token"
     fi
 
+    # exec replaces this process, so the EXIT trap would not run.
+    _release_lock
+    trap - EXIT
     exec "$@"
 }
 
