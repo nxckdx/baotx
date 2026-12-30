@@ -533,7 +533,7 @@ _cmd_status_json() {
                 if [[ "$cli_tool" == "curl" ]]; then
                     lookup_json=$(curl -s -f "${curl_insecure_arg[@]}" -H "X-Vault-Token: $token" "$addr/v1/auth/token/lookup-self" 2>/dev/null || true)
                 else
-                    lookup_json=$(VAULT_ADDR="$addr" VAULT_TOKEN="$token" "$cli_tool" token lookup -format=json 2>/dev/null || true)
+                    lookup_json=$(VAULT_ADDR="$addr" VAULT_TOKEN="$token" BAO_ADDR="$addr" BAO_TOKEN="$token" "$cli_tool" token lookup -format=json 2>/dev/null || true)
                 fi
                 if [[ -n "$lookup_json" ]]; then
                     policies_json=$(echo "$lookup_json" | jq -c '[(.data.policies + (.data.identity_policies // [])) | unique[]]' 2>/dev/null || echo "null")
@@ -661,7 +661,7 @@ cmd_status() {
                     fi
                 else
                     local lookup_json
-                    lookup_json=$(VAULT_ADDR="$addr" VAULT_TOKEN="$token" "$cli_tool" token lookup -format=json 2>/dev/null || true)
+                    lookup_json=$(VAULT_ADDR="$addr" VAULT_TOKEN="$token" BAO_ADDR="$addr" BAO_TOKEN="$token" "$cli_tool" token lookup -format=json 2>/dev/null || true)
                     if [[ -n "$lookup_json" ]]; then
                         policies=$(echo "$lookup_json" | jq -r '(.data.policies + (.data.identity_policies // [])) | unique | join(", ")')
                     fi
@@ -1017,7 +1017,7 @@ _perform_switch() {
                 fi
                 ! curl "${curl_args[@]}" "$addr/v1/auth/token/lookup-self" >/dev/null 2>&1 && needs_login=1
             else
-                ! VAULT_ADDR="$addr" VAULT_TOKEN="$token" "$cli_tool" token lookup >/dev/null 2>&1 && needs_login=1
+                ! VAULT_ADDR="$addr" VAULT_TOKEN="$token" BAO_ADDR="$addr" BAO_TOKEN="$token" "$cli_tool" token lookup >/dev/null 2>&1 && needs_login=1
             fi
         fi
     fi
@@ -1144,7 +1144,7 @@ cmd_exec() {
                 fi
                 ! curl "${curl_args[@]}" "$addr/v1/auth/token/lookup-self" >/dev/null 2>&1 && needs_login=1
             else
-                ! VAULT_ADDR="$addr" VAULT_TOKEN="$token" "$cli_tool" token lookup >/dev/null 2>&1 && needs_login=1
+                ! VAULT_ADDR="$addr" VAULT_TOKEN="$token" BAO_ADDR="$addr" BAO_TOKEN="$token" "$cli_tool" token lookup >/dev/null 2>&1 && needs_login=1
             fi
         fi
     fi
