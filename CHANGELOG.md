@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.7.1](https://github.com/nxckdx/baotx/compare/1.7.0...1.7.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* log in only once when parallel exec calls find an expired token ([70f43ac](https://github.com/nxckdx/baotx/commit/70f43acec5a5385a0fe3314d74b9a2680b354b35))
+* log in without the old token in the environment ([f6ac1b2](https://github.com/nxckdx/baotx/commit/f6ac1b2c9a07a3f5bd0d755e9328a6436a867880))
+* validate the token against the selected cluster ([d4e21ce](https://github.com/nxckdx/baotx/commit/d4e21ce7c391516321e24fc292532688a77d5f3a))
+
 ## [1.7.0](https://github.com/nxckdx/baotx/compare/1.6.1...1.7.0) (2026-08-27)
 
 
