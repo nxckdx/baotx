@@ -333,3 +333,7 @@ style = "bold yellow"
 ## Future Ideas & Contributing
 
 Contributions are welcome! If you have an idea or want to tackle one of the points below, feel free to open a Pull Request.
+
+## Support
+
+If BaoTx saves you time, you can buy me a coffee on [Ko-fi](https://ko-fi.com/nxckdx). Thank you!
