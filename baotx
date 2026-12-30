@@ -1053,7 +1053,15 @@ _perform_switch() {
         fi
 
         local login_json dur now
-        login_json=$("$cli_tool" login -method="$login_method" -address="$addr" -format=json "${extra_args[@]}") || _error "Login failed!"
+        # Drop the token of the current context: bao/vault would warn that
+        # BAO_TOKEN/VAULT_TOKEN takes precedence. If stdin is not a terminal
+        # (e.g. "baotx exec" inside a pipe), read the password from the tty.
+        local login_cmd=(env -u BAO_TOKEN -u VAULT_TOKEN "$cli_tool" login -method="$login_method" -address="$addr" -format=json "${extra_args[@]}")
+        if [[ ! -t 0 && -c /dev/tty ]] && { : </dev/tty; } 2>/dev/null; then
+            login_json=$("${login_cmd[@]}" </dev/tty) || _error "Login failed!"
+        else
+            login_json=$("${login_cmd[@]}") || _error "Login failed!"
+        fi
         
         token=$(echo "$login_json" | jq -r '.auth.client_token')
         dur=$(echo "$login_json" | jq -r '.auth.lease_duration')
