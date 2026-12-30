@@ -117,6 +117,35 @@ _check_deps() {
     mkdir -p "$DATA_DIR"
 }
 
+# Per-cluster lock, so parallel "baotx exec" calls (pipes, "&", xargs -P) do
+# not all log in at once when the token has expired: the first one logs in,
+# the others wait and then reuse the new token. mkdir is atomic and portable
+# (flock is not available on macOS).
+_LOCK_DIR=""
+_acquire_lock() {
+    local cluster="$1" waited=0 pid
+    local dir="$DATA_DIR/locks/$cluster.lock"
+    mkdir -p "$DATA_DIR/locks"
+    until mkdir "$dir" 2>/dev/null; do
+        pid=$(cat "$dir/pid" 2>/dev/null || true)
+        if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
+            # Holder is gone (killed during login): take over the stale lock.
+            rm -rf "$dir"
+            continue
+        fi
+        # A login can take a while (OIDC in the browser), wait up to 5 minutes.
+        (( waited++ >= 1500 )) && _error "Timed out waiting for another baotx login for \"$cluster\" (lock: $dir)."
+        sleep 0.2
+    done
+    echo "$$" > "$dir/pid"
+    _LOCK_DIR="$dir"
+    trap '_release_lock' EXIT
+}
+_release_lock() {
+    [[ -n "$_LOCK_DIR" ]] && rm -rf "$_LOCK_DIR"
+    _LOCK_DIR=""
+}
+
 _get_storage_backend() {
     local backend
     backend=$(_get_config '.token_storage // "keyring"')
@@ -533,7 +562,7 @@ _cmd_status_json() {
                 if [[ "$cli_tool" == "curl" ]]; then
                     lookup_json=$(curl -s -f "${curl_insecure_arg[@]}" -H "X-Vault-Token: $token" "$addr/v1/auth/token/lookup-self" 2>/dev/null || true)
                 else
-                    lookup_json=$(VAULT_ADDR="$addr" VAULT_TOKEN="$token" "$cli_tool" token lookup -format=json 2>/dev/null || true)
+                    lookup_json=$(VAULT_ADDR="$addr" VAULT_TOKEN="$token" BAO_ADDR="$addr" BAO_TOKEN="$token" "$cli_tool" token lookup -format=json 2>/dev/null || true)
                 fi
                 if [[ -n "$lookup_json" ]]; then
                     policies_json=$(echo "$lookup_json" | jq -c '[(.data.policies + (.data.identity_policies // [])) | unique[]]' 2>/dev/null || echo "null")
@@ -661,7 +690,7 @@ cmd_status() {
                     fi
                 else
                     local lookup_json
-                    lookup_json=$(VAULT_ADDR="$addr" VAULT_TOKEN="$token" "$cli_tool" token lookup -format=json 2>/dev/null || true)
+                    lookup_json=$(VAULT_ADDR="$addr" VAULT_TOKEN="$token" BAO_ADDR="$addr" BAO_TOKEN="$token" "$cli_tool" token lookup -format=json 2>/dev/null || true)
                     if [[ -n "$lookup_json" ]]; then
                         policies=$(echo "$lookup_json" | jq -r '(.data.policies + (.data.identity_policies // [])) | unique | join(", ")')
                     fi
@@ -1017,7 +1046,7 @@ _perform_switch() {
                 fi
                 ! curl "${curl_args[@]}" "$addr/v1/auth/token/lookup-self" >/dev/null 2>&1 && needs_login=1
             else
-                ! VAULT_ADDR="$addr" VAULT_TOKEN="$token" "$cli_tool" token lookup >/dev/null 2>&1 && needs_login=1
+                ! VAULT_ADDR="$addr" VAULT_TOKEN="$token" BAO_ADDR="$addr" BAO_TOKEN="$token" "$cli_tool" token lookup >/dev/null 2>&1 && needs_login=1
             fi
         fi
     fi
@@ -1053,7 +1082,15 @@ _perform_switch() {
         fi
 
         local login_json dur now
-        login_json=$("$cli_tool" login -method="$login_method" -address="$addr" -format=json "${extra_args[@]}") || _error "Login failed!"
+        # Drop the token of the current context: bao/vault would warn that
+        # BAO_TOKEN/VAULT_TOKEN takes precedence. If stdin is not a terminal
+        # (e.g. "baotx exec" inside a pipe), read the password from the tty.
+        local login_cmd=(env -u BAO_TOKEN -u VAULT_TOKEN "$cli_tool" login -method="$login_method" -address="$addr" -format=json "${extra_args[@]}")
+        if [[ ! -t 0 && -c /dev/tty ]] && { : </dev/tty; } 2>/dev/null; then
+            login_json=$("${login_cmd[@]}" </dev/tty) || _error "Login failed!"
+        else
+            login_json=$("${login_cmd[@]}") || _error "Login failed!"
+        fi
         
         token=$(echo "$login_json" | jq -r '.auth.client_token')
         dur=$(echo "$login_json" | jq -r '.auth.lease_duration')
@@ -1087,6 +1124,9 @@ cmd_exec() {
     addr=$(_get_config ".clusters.\"$cluster\".address")
     if [[ "$addr" == "null" ]]; then _error "Cluster \"$cluster\" not found."; fi
 
+    # Read and check the token under the lock: if a parallel exec is logging
+    # in right now, wait for it and pick up its new token instead.
+    _acquire_lock "$cluster"
     token=$(_retrieve_token "$cluster")
     ns=$(_get_config ".clusters.\"$cluster\".namespace")
     custom_env=$(_get_config ".clusters.\"$cluster\".env" "-o=json")
@@ -1136,7 +1176,7 @@ cmd_exec() {
                 fi
                 ! curl "${curl_args[@]}" "$addr/v1/auth/token/lookup-self" >/dev/null 2>&1 && needs_login=1
             else
-                ! VAULT_ADDR="$addr" VAULT_TOKEN="$token" "$cli_tool" token lookup >/dev/null 2>&1 && needs_login=1
+                ! VAULT_ADDR="$addr" VAULT_TOKEN="$token" BAO_ADDR="$addr" BAO_TOKEN="$token" "$cli_tool" token lookup >/dev/null 2>&1 && needs_login=1
             fi
         fi
     fi
@@ -1150,6 +1190,9 @@ cmd_exec() {
         export BAO_TOKEN="$token"
     fi
 
+    # exec replaces this process, so the EXIT trap would not run.
+    _release_lock
+    trap - EXIT
     exec "$@"
 }
 
